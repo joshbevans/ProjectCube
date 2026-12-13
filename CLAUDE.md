@@ -1,0 +1,134 @@
+# CubeProject — Claude Context
+
+This file is the canonical briefing for any Claude session on this repo.
+**Update it whenever a significant decision is made or a subsystem changes.**
+
+---
+
+## What this is
+
+A PC controller app for a physical **16×16×16 RGB LED cube** (4,096 LEDs).
+Hardware: PL9823 LEDs driven by a Teensy 4.0 (LED data) + ESP32 (Wi-Fi bridge). The hardware/firmware side is not in this repo yet — only the PC app.
+
+The app lets you:
+- Preview loadouts (static frames or animated audio-reactive effects) on a rendered 3D preview
+- Select an audio output device for audio-reactive effects
+- (Future) send frames to the physical cube over USB/Wi-Fi
+
+---
+
+## Solution structure
+
+| Project | Purpose |
+|---|---|
+| `CubeProject.Core` | Models (`CubeFrame`, `CubeLoadout`, `RgbColor`) + `LoadoutRepository` (JSON I/O) |
+| `CubeProject.Device` | Placeholder — hardware comms not yet implemented |
+| `CubeProject.App` | WPF .NET 10 UI app |
+
+Target framework: `net10.0-windows10.0.19041` (the Windows version suffix is required so SkiaSharp resolves to its `net8.0-windows10.0.19041` DLL rather than the .NET Framework fallback).
+
+---
+
+## Key architecture decisions
+
+### Renderer: SkiaSharp 2D, NOT WPF 3D
+HelixToolkit.Wpf was replaced with **SkiaSharp** (`SkiaSharp.Views.WPF 3.116.1`).
+
+**Why:** WPF 3D's scene graph fires a full `DependencyProperty` notification chain for every `SolidColorBrush.Color` write (brush → Material → GeometryModel3D → Model3DGroup → ModelVisual3D → HelixViewport3D). At 30 fps × 256 brushes = ~8,000 notifications/sec — this was the lag source. SkiaSharp renders all 4,096 dots in one software-rasterised frame with no scene-graph overhead.
+
+### WriteableBitmap bridge (NOT SKElement)
+`SKElement` from `SkiaSharp.Views.WPF` was tried but abandoned because WPF's internal XAML compiler (`_wpftmp.csproj`) cannot resolve `SKPaintSurfaceEventArgs` from the temp project — a package resolution issue with the net10.0 TFM.
+
+**Current approach:** `SkiaCubeRenderer` renders into an internal `SKBitmap` (`SKColorType.Bgra8888`, which matches WPF's `PixelFormats.Bgra32`). Pixels are copied zero-allocation into a `WriteableBitmap` via the `IntPtr` overload of `WritePixels`. Displayed in a plain `<Image Stretch="Fill">`.
+
+**Critical gotcha:** `Image.ActualWidth` returns 0 until `Source` is set (chicken-and-egg). The viewport is sized from the **named Border** (`CubeViewport.ActualWidth`) instead. `SizeChanged` on that Border triggers re-render on resize.
+
+### No SkiaSharp types in MainWindow.xaml.cs
+Because of the XAML temp-project compilation issue, `MainWindow.xaml.cs` imports zero SkiaSharp namespaces. All SkiaSharp work is in `SkiaCubeRenderer.cs`.
+
+---
+
+## Renderer internals (SkiaCubeRenderer.cs)
+
+**Two-pass bloom:**
+1. All lit LEDs are projected (yaw + pitch rotation, perspective divide) into a scratch buffer `_buf[]` (pre-allocated, zero per-frame allocation).
+2. Sorted back-to-front by rotated Z (painter's algorithm).
+3. **Pass 1 — halos:** non-antialiased circles drawn to an offscreen `_glowBmp` (`Rgba8888`), then composited onto the main canvas with `SKImageFilter.CreateBlur(9, 9)` + `SKBlendMode.Plus` (additive — colours amplify where they overlap).
+4. **Pass 2 — cores:** antialiased circles in the LED's colour + a small white centre dot.
+
+**Tuning knobs in `Draw()`:**
+- `haloR = persp * scale0 * 0.30f` — halo radius multiplier (currently 0.30)
+- `dotR  = persp * scale0 * 0.13f` — core dot radius multiplier (currently 0.13)
+- Halo alpha: `95` → currently `60` (toned down from original)
+- White hot-spot alpha: `170` → currently `110`
+- Background clear: `SKColor(5, 5, 8)` (near-black with slight blue tint)
+
+**Projection:** yaw rotates around world Y, then pitch rotates around the already-yawed X. Camera at `camD = 22 / _zoom`. Positive `rz2` = closer to camera → larger projected size.
+
+---
+
+## Effects / Loadout system
+
+Loadout files live in `%USERPROFILE%\Documents\Loadouts\` as `*.loadout` (JSON). `LoadoutRepository` reads/writes them. The folder is watched with `FileSystemWatcher`; changes reload the list automatically (400 ms debounce).
+
+**`CubeLoadout` fields:**
+- `mode`: `Preset` | `AudioReactive`
+- `frame`: flat array of 4,096 `[R,G,B]` values (Preset only)
+- `effect`: string name matched case-insensitively in `AudioReactiveRenderer` (AudioReactive only)
+- `params`: freeform JSON dictionary passed to the effect
+
+**Implemented effects in `AudioReactiveRenderer.cs`:**
+
+| Effect name | Behaviour |
+|---|---|
+| `RainbowCycle` | Hue offset `(x+y+z)/45 + t*0.5`, all 4,096 LEDs lit, always animates |
+| *(anything else)* | `VerticalBars` — 16 columns, height driven by FFT band; falls back to multi-sine demo animation when no audio |
+
+**Audio:** WASAPI loopback capture (`WasapiLoopbackCapture`, CS0618 suppressed). 2048-point Hann-windowed FFT → 16 log bands 40 Hz–16 kHz with fast-attack/slow-decay smoothing. Device selection saved to `AppSettings` (persisted in `%APPDATA%\CubeProject\settings.json` or similar).
+
+---
+
+## Dead code — do not resuscitate
+
+| File | Was for | Status |
+|---|---|---|
+| `Rendering/CubeRenderer.cs` | Original WPF 3D renderer (GeometryModel3D per LED) | Unused, can delete |
+| `Rendering/BandedCubeRenderer.cs` | Optimised WPF 3D (pre-built geometry, only brush updates) | Still laggy, unused, can delete |
+| `Rendering/TexturedCubeRenderer.cs` | WriteableBitmap-textured WPF 3D mesh (never wired up) | Unused, untracked, can delete |
+
+---
+
+## What works
+
+- Loadout panel: list, selection, file-watch auto-reload
+- Preset loadouts: static frame rendered immediately on selection
+- AudioReactive loadouts: RainbowCycle (always animates), VerticalBars (audio or demo)
+- WASAPI loopback audio capture + 16-band FFT
+- Settings overlay: audio device picker, persisted selection
+- 3D preview: perspective projection, left-drag to rotate (yaw/pitch), scroll to zoom
+- Performance: smooth at 30 fps on software rendering
+
+## What's not done yet
+
+- **Device comms:** `CubeProject.Device` is empty. No USB/serial/Wi-Fi send to the physical Teensy yet. This is the next major piece.
+- **More effects:** only RainbowCycle and VerticalBars exist. Easy to add new ones in `AudioReactiveRenderer` by adding a `case` to the switch.
+- **Loadout editor:** no in-app way to create/edit loadouts — currently hand-crafted JSON files.
+- **Frame animation:** `CubeLoadout.Frame` is a single static frame; no multi-frame animation sequence.
+
+---
+
+## Build & run
+
+```
+dotnet run --project CubeProject.App/CubeProject.App.csproj
+```
+
+No special setup needed. SkiaSharp's native `libSkiaSharp.dll` is deployed to `bin/.../runtimes/win-x64/native/` automatically by NuGet.
+
+---
+
+## Repo conventions
+
+- No `Co-Authored-By` lines in git commits.
+- Commit messages explain the *why*, not just the what.
+- Update this file whenever a significant architectural decision is made.
