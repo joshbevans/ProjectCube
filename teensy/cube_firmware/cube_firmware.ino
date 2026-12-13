@@ -83,7 +83,7 @@ void loop()
     int received = 0;
     while (received < (int)sizeof(frameBuf))
     {
-        int chunk = Serial.readBytes(frameBuf + received,
+        int chunk = Serial.readBytes((char*)(frameBuf + received),
                                      sizeof(frameBuf) - received);
         if (chunk <= 0) break; // timeout
         received += chunk;
