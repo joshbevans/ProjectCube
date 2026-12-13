@@ -108,9 +108,47 @@ Loadout files live in `%USERPROFILE%\Documents\Loadouts\` as `*.loadout` (JSON).
 - 3D preview: perspective projection, left-drag to rotate (yaw/pitch), scroll to zoom
 - Performance: smooth at 30 fps on software rendering
 
+## Device comms (CubeProject.Device)
+
+Transport abstraction is implemented — swapping USB for Wi-Fi later is a one-liner.
+
+**Files:**
+- `Transport/IFrameTransport.cs` — interface: `ConnectAsync(endpoint)`, `SendFrameAsync(rgbData)`, `Disconnect()`
+- `Transport/SerialFrameTransport.cs` — USB serial implementation
+- `FrameSerializer.cs` — converts `CubeFrame` → flat 12,288-byte RGB buffer
+
+**Wire protocol (PC → Teensy):**
+```
+[0xAB][0xCD]  2-byte sync
+[R][G][B] × 4096  12,288 bytes, LED index = x + y*16 + z*256
+```
+Teensy replies `[0x01]` ACK or `[0xFF]` NAK.
+
+**Wi-Fi later:** implement `WifiFrameTransport : IFrameTransport` using a TCP socket to the ESP32. Same protocol bytes, different pipe. No firmware changes needed.
+
+## Teensy firmware (teensy/cube_firmware/cube_firmware.ino)
+
+Arduino sketch (requires Teensyduino + OctoWS2811 library).
+
+**OctoWS2811 output pins (Teensy 4.0):**
+| Strip | Pin | LEDs |
+|---|---|---|
+| 0 | 2 | 0–511 |
+| 1 | 14 | 512–1023 |
+| 2 | 7 | 1024–1535 |
+| 3 | 8 | 1536–2047 |
+| 4 | 6 | 2048–2559 |
+| 5 | 20 | 2560–3071 |
+| 6 | 21 | 3072–3583 |
+| 7 | 5 | 3584–4095 |
+
+**⚠️ Level shifter required:** Teensy 4.0 is 3.3V logic. PL9823 data input threshold is ~3.5V (0.7×5V). Use a **74AHCT125** on each data line or expect glitches on long strips.
+
+**LED colour order:** PL9823 uses GRB (same as WS2812). OctoWS2811 is configured `WS2811_GRB | WS2811_800kHz`.
+
 ## What's not done yet
 
-- **Device comms:** `CubeProject.Device` is empty. No USB/serial/Wi-Fi send to the physical Teensy yet. This is the next major piece.
+- **Wire up transport to the UI** — `SerialFrameTransport` exists but isn't connected to the app yet. Need a device connection panel (COM port picker, connect/disconnect button) and the send loop that calls `SendFrameAsync` each animation tick.
 - **More effects:** only RainbowCycle and VerticalBars exist. Easy to add new ones in `AudioReactiveRenderer` by adding a `case` to the switch.
 - **Loadout editor:** no in-app way to create/edit loadouts — currently hand-crafted JSON files.
 - **Frame animation:** `CubeLoadout.Frame` is a single static frame; no multi-frame animation sequence.
