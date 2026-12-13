@@ -8,7 +8,7 @@ This file is the canonical briefing for any Claude session on this repo.
 ## What this is
 
 A PC controller app for a physical **16×16×16 RGB LED cube** (4,096 LEDs).
-Hardware: PL9823 LEDs driven by a Teensy 4.0 (LED data) + ESP32 (Wi-Fi bridge). The hardware/firmware side is not in this repo yet — only the PC app.
+Hardware: PL9823 LEDs driven by a Teensy 4.0 (LED data) + ESP32 (Wi-Fi bridge). Teensy firmware is in `teensy/cube_firmware/`. Physical cube is not yet built — hardware wiring is the next phase.
 
 The app lets you:
 - Preview loadouts (static frames or animated audio-reactive effects) on a rendered 3D preview
@@ -22,7 +22,7 @@ The app lets you:
 | Project | Purpose |
 |---|---|
 | `CubeProject.Core` | Models (`CubeFrame`, `CubeLoadout`, `RgbColor`) + `LoadoutRepository` (JSON I/O) |
-| `CubeProject.Device` | Placeholder — hardware comms not yet implemented |
+| `CubeProject.Device` | Transport abstraction + USB serial implementation (`IFrameTransport`, `SerialFrameTransport`, `FrameSerializer`) |
 | `CubeProject.App` | WPF .NET 10 UI app |
 
 Target framework: `net10.0-windows10.0.19041` (the Windows version suffix is required so SkiaSharp resolves to its `net8.0-windows10.0.19041` DLL rather than the .NET Framework fallback).
