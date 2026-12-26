@@ -89,7 +89,7 @@
 
         <!-- Bottom bar -->
         <Border Grid.Row="1" Background="#1E1E1E" BorderBrush="#333333" BorderThickness="0,1,0,0">
-            <DockPanel Margin="12,0">
+            <DockPanel Margin="12,0" LastChildFill="False">
                 <!-- Toggle loadout panel -->
                 <Button DockPanel.Dock="Left" Content="☰" Width="32" Height="28"
                         Command="{Binding ToggleLoadoutPanelCommand}"
@@ -103,8 +103,40 @@
                 <!-- Right side -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <!-- Connection status -->
-                    <TextBlock Text="{Binding ConnectionStatus}" Foreground="#666666"
+                    <TextBlock Text="{Binding ConnectionStatus}" Foreground="#AAAAAA"
                                FontSize="12" VerticalAlignment="Center" Margin="0,0,16,0" />
+
+                    <!-- Cube connection -->
+                    <ComboBox ItemsSource="{Binding Ports}" SelectedItem="{Binding SelectedPort}"
+                              IsEnabled="{Binding CanChoosePort}" DropDownOpened="OnPortListOpened"
+                              Width="84" Height="26" VerticalContentAlignment="Center"
+                              ToolTip="Teensy COM port" AutomationProperties.Name="Teensy COM port" />
+                    <Button Content="{Binding ConnectLabel}" Command="{Binding ToggleConnectionCommand}"
+                            Width="84" Height="26" Margin="8,0,16,0" Foreground="White">
+                        <Button.Template>
+                            <!-- The default template turns disabled buttons near-white, hiding the white label -->
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="Bg" Background="#3355AA" CornerRadius="3">
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Bg" Property="Background" Value="#4468C4" />
+                                    </Trigger>
+                                    <Trigger Property="IsEnabled" Value="False">
+                                        <Setter TargetName="Bg" Property="Background" Value="#333333" />
+                                        <Setter Property="Foreground" Value="#999999" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+                    <TextBlock Text="{Binding Brightness, StringFormat=Cube brightness {0}%}" Width="128"
+                               Foreground="#CCCCCC" FontSize="12" VerticalAlignment="Center" />
+                    <Slider Value="{Binding Brightness}" Minimum="1" Maximum="100" Width="110"
+                            IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" Margin="0,0,16,0"
+                            ToolTip="Scales what is sent to the LEDs. The preview is unaffected."
+                            AutomationProperties.Name="Cube brightness" />
 
                     <!-- Settings button -->
                     <Button Content="&#xE713;" Width="32" Height="28"

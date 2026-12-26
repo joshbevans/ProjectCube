@@ -5,6 +5,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CubeProject.Core.IO;
 using CubeProject.Core.Models;
+using CubeProject.Device;
+using CubeProject.Device.Transport;
 using NAudio.CoreAudioApi;
 
 namespace CubeProject.App.ViewModels;
@@ -21,6 +23,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _settingsVisible = false;
     [ObservableProperty] private ObservableCollection<MMDevice> _audioDevices = [];
     [ObservableProperty] private MMDevice? _selectedAudioDevice;
+    [ObservableProperty] private string[] _ports = [];
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(ToggleConnectionCommand))] private string? _selectedPort;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ConnectLabel), nameof(CanChoosePort)), NotifyCanExecuteChangedFor(nameof(ToggleConnectionCommand))] private bool _isConnected;
+    [ObservableProperty] private int _brightness = AppSettings.Current.CubeBrightness;
+
+    public FrameSender Sender { get; } = new(() => new SerialFrameTransport());
+    public string ConnectLabel => IsConnected ? "Disconnect" : "Connect";
+    public bool CanChoosePort => !IsConnected;
 
     public GridLength LoadoutPanelWidth => LoadoutPanelOpen ? new GridLength(220) : new GridLength(0);
     public Visibility LoadoutPanelVisible => LoadoutPanelOpen ? Visibility.Visible : Visibility.Collapsed;
@@ -35,7 +45,41 @@ public partial class MainViewModel : ObservableObject, IDisposable
         LoadoutsFromDisk();
         StartWatcher();
         LoadAudioDevices();
+        SelectedPort = AppSettings.Current.SerialPort;
+        RefreshPorts();
+        Sender.Brightness = Brightness;
+        Sender.StatusChanged += (text, open) => Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            ConnectionStatus = text;
+            IsConnected = open;
+        });
     }
+
+    /// <summary>Re-reads COM ports, keeping the selection if it still exists.</summary>
+    public void RefreshPorts()
+    {
+        var wanted = SelectedPort;
+        Ports = SerialFrameTransport.GetPortNames();
+        SelectedPort = Ports.Contains(wanted) ? wanted : Ports.FirstOrDefault();
+    }
+
+    private bool CanToggleConnection() => IsConnected || SelectedPort is not null;
+
+    [RelayCommand(CanExecute = nameof(CanToggleConnection))]
+    private async Task ToggleConnection()
+    {
+        if (IsConnected) { await Sender.DisconnectAsync(); return; }
+        AppSettings.Current.SerialPort = SelectedPort;
+        AppSettings.Save();
+        await Sender.ConnectAsync(SelectedPort!);
+    }
+
+    partial void OnBrightnessChanged(int value)
+    {
+        Sender.Brightness = value;
+        AppSettings.Current.CubeBrightness = value; // written to disk on exit, not on every slider tick
+    }
+
 
     [RelayCommand]
     private void Refresh() => LoadoutsFromDisk();
@@ -133,6 +177,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        AppSettings.Save();
+        Sender.Dispose();
         _debounce?.Dispose();
         _watcher?.Dispose();
         foreach (var device in AudioDevices)

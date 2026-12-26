@@ -7,6 +7,7 @@ using CubeProject.App.Rendering;
 using CubeProject.App.ViewModels;
 using CubeProject.Core.IO;
 using CubeProject.Core.Models;
+using CubeProject.Device;
 
 namespace CubeProject.App;
 
@@ -18,14 +19,23 @@ public partial class MainWindow : Window
     private WriteableBitmap? _wpfBitmap;
     private Point _lastMouse;
     private bool  _isDragging;
+    private readonly byte[] _deviceFrame = new byte[FrameSerializer.BufferSize];
 
     public MainWindow()
     {
         InitializeComponent();
-        _audioRenderer = new AudioReactiveRenderer(_skia, Invalidate);
+        _audioRenderer = new AudioReactiveRenderer(_skia, Present);
     }
 
     // ── Rendering ──────────────────────────────────────────────────────────────
+
+    /// <summary>LED contents changed: update both the cube and the preview. View-only changes call Invalidate.</summary>
+    private void Present()
+    {
+        _skia.CopyRgb(_deviceFrame);
+        (DataContext as MainViewModel)?.Sender.Submit(_deviceFrame);
+        Invalidate();
+    }
 
     private void Invalidate()
     {
@@ -82,6 +92,8 @@ public partial class MainWindow : Window
         Invalidate();
     }
 
+    private void OnPortListOpened(object sender, EventArgs e) => (DataContext as MainViewModel)?.RefreshPorts();
+
     // ── Loadout selection ─────────────────────────────────────────────────────
 
     private void OnLoadoutSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -93,14 +105,14 @@ public partial class MainWindow : Window
         if (loadout is null)
         {
             _skia.ClearAll();
-            Invalidate();
+            Present();
             return;
         }
 
         if (loadout.Mode == LoadoutMode.Preset && loadout.Frame is not null)
         {
             _skia.RenderFrame(LoadoutRepository.ToFrame(loadout));
-            Invalidate();
+            Present();
         }
         else if (loadout.Mode == LoadoutMode.AudioReactive)
         {
@@ -109,7 +121,7 @@ public partial class MainWindow : Window
         else
         {
             _skia.ClearAll();
-            Invalidate();
+            Present();
         }
     }
 

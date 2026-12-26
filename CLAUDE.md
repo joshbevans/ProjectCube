@@ -13,7 +13,11 @@ Hardware: PL9823 LEDs driven by a Teensy 4.0 (LED data) + ESP32 (Wi-Fi bridge). 
 The app lets you:
 - Preview loadouts (static frames or animated audio-reactive effects) on a rendered 3D preview
 - Select an audio output device for audio-reactive effects
-- (Future) send frames to the physical cube over USB/Wi-Fi
+- Stream the preview to the Teensy over USB serial (Wi-Fi is future work)
+
+**Physical build guide:** [LED cube build guide](https://claude.ai/artifact/NiQ5vyPAgtBjzQmK5zRJrr) (Claude artifact, private to the owner's account). Starts with an 8-LED test build of each component, then covers the full cube. Its paired-panel wiring order and current limit are proposals and are **not** in `cube_firmware.ino` yet.
+
+**Planned power:** two 5 V 60 A supplies, each feeding four panel pairs (8 z-layers, 4 data strips), pending a one-LED current measurement. Grounds joined, +5 V outputs never joined. Sized for coloured effects rather than full white, so the firmware still needs a current limit.
 
 ---
 
@@ -116,6 +120,14 @@ Transport abstraction is implemented — swapping USB for Wi-Fi later is a one-l
 - `Transport/IFrameTransport.cs` — interface: `ConnectAsync(endpoint)`, `SendFrameAsync(rgbData)`, `Disconnect()`
 - `Transport/SerialFrameTransport.cs` — USB serial implementation
 - `FrameSerializer.cs` — converts `CubeFrame` → flat 12,288-byte RGB buffer
+- `FrameSender.cs` — background loop that streams the newest frame; owned by `MainViewModel`
+
+**Streaming rules:**
+- `MainWindow.Present()` = LED contents changed (cube + preview). `Invalidate()` = view-only change (rotate, zoom, resize).
+- Frames are latest-wins: a slow device drops frames instead of blocking the UI.
+- Static frames are resent every second, which restores re-powered LEDs and detects unplugging.
+- Brightness (default 10%) scales every channel before sending. It is not a current limit: the firmware still needs one before the full cube is powered.
+- Serial I/O is synchronous on a worker thread on purpose. An abandoned `ReadAsync` swallows the next ACK.
 
 **Wire protocol (PC → Teensy):**
 ```
@@ -148,7 +160,8 @@ Arduino sketch (requires Teensyduino + OctoWS2811 library).
 
 ## What's not done yet
 
-- **Wire up transport to the UI** — `SerialFrameTransport` exists but isn't connected to the app yet. Need a device connection panel (COM port picker, connect/disconnect button) and the send loop that calls `SendFrameAsync` each animation tick.
+- **Hardware test of USB streaming:** tested only against a simulated transport so far.
+- **Firmware colour order:** set to GRB, but published sources describe PL9823 as RGB. Confirm on a real LED.
 - **More effects:** only RainbowCycle and VerticalBars exist. Easy to add new ones in `AudioReactiveRenderer` by adding a `case` to the switch.
 - **Loadout editor:** no in-app way to create/edit loadouts — currently hand-crafted JSON files.
 - **Frame animation:** `CubeLoadout.Frame` is a single static frame; no multi-frame animation sequence.

@@ -40,6 +40,18 @@ public sealed class SkiaCubeRenderer : IDisposable
 
     public void ClearAll() => Array.Fill(_colors, SKColors.Black);
 
+    /// <summary>Writes all LEDs as R,G,B bytes in device order (x + y*16 + z*256).</summary>
+    public void CopyRgb(Span<byte> dest)
+    {
+        for (int i = 0; i < LedCount; i++)
+        {
+            var c = _colors[i];
+            dest[i * 3]     = c.Red;
+            dest[i * 3 + 1] = c.Green;
+            dest[i * 3 + 2] = c.Blue;
+        }
+    }
+
     public void RenderFrame(CubeFrame frame)
     {
         for (int x = 0; x < 16; x++)

@@ -8,62 +8,74 @@ namespace CubeProject.Device.Transport;
 /// </summary>
 public sealed class SerialFrameTransport : IFrameTransport
 {
-    private const int FrameBytes  = 4096 * 3;       // 12,288
-    private const int BaudRate    = 115200;          // ignored by USB serial, but required by SerialPort
-    private const int ReadTimeout = 2000;            // ms to wait for ACK
+    private const int FrameBytes = 4096 * 3;        // 12,288
+    private const int BaudRate   = 115200;          // ignored by USB serial, but required by SerialPort
+    private const int TimeoutMs  = 1500;            // must exceed the firmware's 1 s partial-frame timeout
 
-    private static readonly byte[] SyncHeader = [0xAB, 0xCD];
-
+    private readonly byte[] _packet = new byte[2 + FrameBytes];
     private SerialPort? _port;
+
+    public SerialFrameTransport()
+    {
+        _packet[0] = 0xAB;
+        _packet[1] = 0xCD;
+    }
+
+    public static string[] GetPortNames() =>
+        SerialPort.GetPortNames().Distinct().OrderBy(p => p.Length).ThenBy(p => p).ToArray();
 
     public bool IsConnected => _port?.IsOpen == true;
 
-    public Task ConnectAsync(string endpoint, CancellationToken ct = default)
+    public Task ConnectAsync(string endpoint, CancellationToken ct = default) => Task.Run(() =>
     {
         Disconnect();
-        _port = new SerialPort(endpoint, BaudRate)
+        var port = new SerialPort(endpoint, BaudRate)
         {
-            ReadTimeout  = ReadTimeout,
-            WriteTimeout = ReadTimeout,
+            ReadTimeout  = TimeoutMs,
+            WriteTimeout = TimeoutMs,
+            DtrEnable    = true,
         };
-        _port.Open();
-        return Task.CompletedTask;
-    }
+        try { port.Open(); }
+        catch { port.Dispose(); throw; }
+        _port = port;
+    }, ct);
 
     public void Disconnect()
     {
-        _port?.Close();
-        _port?.Dispose();
+        var port = _port;
         _port = null;
+        // Closing a port whose USB device has vanished can throw.
+        try { port?.Dispose(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     /// <param name="rgbData">Exactly 12,288 bytes: R,G,B for LED 0 through LED 4095.</param>
-    public async Task<bool> SendFrameAsync(ReadOnlyMemory<byte> rgbData, CancellationToken ct = default)
+    /// <remarks>
+    /// Blocking I/O on a worker thread is deliberate: SerialPort only honours its timeouts on the
+    /// synchronous calls, and an abandoned ReadAsync would swallow the next frame's ACK.
+    /// </remarks>
+    public Task<bool> SendFrameAsync(ReadOnlyMemory<byte> rgbData, CancellationToken ct = default)
     {
-        if (_port is null || !_port.IsOpen) return false;
         if (rgbData.Length != FrameBytes)
             throw new ArgumentException($"Expected {FrameBytes} bytes, got {rgbData.Length}.", nameof(rgbData));
 
-        try
+        return Task.Run(() =>
         {
-            var stream = _port.BaseStream;
-
-            // Send sync header + pixel data in one write to minimise USB packet overhead
-            var packet = new byte[2 + FrameBytes];
-            SyncHeader.CopyTo(packet, 0);
-            rgbData.CopyTo(packet.AsMemory(2));
-            await stream.WriteAsync(packet, ct);
-            await stream.FlushAsync(ct);
-
-            // Wait for ACK byte from Teensy
-            var ack = new byte[1];
-            int read = await stream.ReadAsync(ack.AsMemory(0, 1), ct)
-                                   .AsTask()
-                                   .WaitAsync(TimeSpan.FromMilliseconds(ReadTimeout), ct);
-            return read == 1 && ack[0] == 0x01;
-        }
-        catch (OperationCanceledException) { throw; }
-        catch { return false; }
+            var port = _port;
+            if (port is null) return false;
+            try
+            {
+                rgbData.Span.CopyTo(_packet.AsSpan(2));
+                port.DiscardInBuffer(); // drop stale replies left by an earlier failed frame
+                port.Write(_packet, 0, _packet.Length);
+                return port.ReadByte() == 0x01;
+            }
+            catch (TimeoutException) { return false; }
+            catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                Disconnect(); // unplugged: IsConnected must go false so callers stop sending
+                return false;
+            }
+        }, ct);
     }
 
     public void Dispose() => Disconnect();

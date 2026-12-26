@@ -13,6 +13,8 @@ public class AppSettings
     public static AppSettings Current => _current ??= Load();
 
     public string? AudioDeviceId { get; set; }
+    public string? SerialPort { get; set; }
+    public int CubeBrightness { get; set; } = 10; // percent; low by default because full white can overload supplies
 
     private static AppSettings Load()
     {
